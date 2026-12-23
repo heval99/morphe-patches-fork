@@ -22,8 +22,6 @@ import android.view.ViewGroup;
 import androidx.annotation.Nullable;
 
 import java.lang.ref.WeakReference;
-import java.util.Collections;
-import java.util.Set;
 
 import app.morphe.extension.shared.Logger;
 import app.morphe.extension.shared.ResourceUtils;
@@ -45,7 +43,8 @@ import app.morphe.extension.youtube.settings.Settings;
  * <p>
  * Tapping the icon shows the original title and thumbnail of the video instead, with a faded icon,
  * and tapping it again shows the DeArrow title and thumbnail. If only the thumbnail is replaced,
- * then only the thumbnail is changed.
+ * then only the thumbnail is changed. If the original is shown first, then the icon is faded
+ * until it's tapped.
  */
 public final class DeArrowTitleIcon {
 
@@ -60,6 +59,12 @@ public final class DeArrowTitleIcon {
      */
     private static final boolean FETCH_THUMBNAILS = SHOW_THUMBNAIL_ICON
             && DeArrowPatch.DeArrowThumbnailsAvailability.usingDeArrowThumbnailsAnywhere();
+
+    /**
+     * If the original title and thumbnail are shown until the icon is tapped.
+     */
+    public static final boolean SHOW_ORIGINAL_FIRST = Settings.DEARROW_ORIGINAL_FIRST.get()
+            && Settings.DEARROW_ORIGINAL_FIRST.isAvailable();
 
     /**
      * Bullseye character that the icon is drawn over. The text of the title is not used to find the icon,
@@ -97,17 +102,12 @@ public final class DeArrowTitleIcon {
     private static final float ICON_OPACITY = 0.5f;
 
     /**
-     * Opacity of the icon shown before the title of a video whose DeArrow icon was tapped,
-     * so the icon looks turned off and can be tapped again to show the DeArrow title and thumbnail.
+     * Opacity of the icon shown before the title of a video that shows its original title and thumbnail,
+     * so the icon looks turned off and can be tapped to show the DeArrow title and thumbnail.
      */
     private static final float ORIGINAL_ICON_OPACITY = 0.2f;
 
-    /**
-     * Videos whose DeArrow icon was tapped, which show the original title and thumbnail
-     * instead of the DeArrow title and the replaced thumbnail.
-     */
-    private static final Set<String> originalBrandingVideoIds = Collections.newSetFromMap(
-            Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000)));
+    private static final DeArrowToggledVideos toggledVideos = new DeArrowToggledVideos(SHOW_ORIGINAL_FIRST);
 
     /**
      * The touch area around an icon.
@@ -197,19 +197,30 @@ public final class DeArrowTitleIcon {
     /**
      * Can be called on any thread.
      *
-     * @return If the DeArrow icon of the video was tapped to show the original title and thumbnail.
+     * @return If the original title and thumbnail of the video are shown, because its DeArrow icon was tapped
+     *         or because they are shown first.
      */
     public static boolean isOriginalBrandingSelected(String videoId) {
-        return originalBrandingVideoIds.contains(videoId);
+        return toggledVideos.showsOriginal(videoId);
     }
 
     /**
      * Can be called on any thread.
      *
-     * @return If the DeArrow icon of any video was tapped to show the original title and thumbnail.
+     * @return If the DeArrow icon of the video was tapped to show the other title and thumbnail
+     *         than the title and thumbnail shown first.
      */
-    public static boolean isAnyOriginalBrandingSelected() {
-        return !originalBrandingVideoIds.isEmpty();
+    static boolean isBrandingToggled(String videoId) {
+        return toggledVideos.isToggled(videoId);
+    }
+
+    /**
+     * Can be called on any thread.
+     *
+     * @return If {@link #isBrandingToggled(String)} is true for any video.
+     */
+    static boolean isAnyBrandingToggled() {
+        return toggledVideos.isAnyToggled();
     }
 
     /**
@@ -217,11 +228,7 @@ public final class DeArrowTitleIcon {
      * and the thumbnails are loaded again if the thumbnail of the video is replaced. Can be called on any thread.
      */
     public static void setOriginalBrandingSelected(String videoId, boolean selected) {
-        if (selected) {
-            originalBrandingVideoIds.add(videoId);
-        } else {
-            originalBrandingVideoIds.remove(videoId);
-        }
+        toggledVideos.setShowsOriginal(videoId, selected);
 
         if (DeArrowPatch.replacesThumbnailForCurrentNavigation(videoId)) {
             DeArrowPatch.loadThumbnailAgain(videoId, true);
@@ -396,7 +403,7 @@ public final class DeArrowTitleIcon {
      * Shows the icon over the placeholder character.
      *
      * @param text          Text returned by {@link #addIcon(String)}, with the spans of the title.
-     * @param showsOriginal If the DeArrow icon of the video was tapped to show the original title and thumbnail.
+     * @param showsOriginal If the original title and thumbnail of the video are shown.
      * @param tapSpan       Span that handles taps on the icon and the separator after it.
      */
     public static void setIconSpans(Spannable text, boolean showsOriginal, ClickableSpan tapSpan) {

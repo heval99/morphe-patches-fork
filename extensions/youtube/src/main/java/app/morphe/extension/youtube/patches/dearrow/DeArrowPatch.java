@@ -198,6 +198,27 @@ public final class DeArrowPatch {
     }
 
     /**
+     * Available if the DeArrow icon is shown for everything that is replaced. Without the icon,
+     * the DeArrow title and thumbnail could not be shown.
+     */
+    public static final class DeArrowOriginalFirstAvailability implements Setting.Availability {
+        private static final DeArrowTitleIconAvailability ICON_AVAILABILITY = new DeArrowTitleIconAvailability();
+
+        @Override
+        public boolean isAvailable() {
+            return ICON_AVAILABILITY.isAvailable() && Settings.DEARROW_ICON.get().isShownForAll(
+                    DeArrowTitlesAvailability.usingDeArrowTitlesAnywhere(), replacesThumbnailsAnywhere());
+        }
+
+        @Override
+        public List<Setting<?>> getParentSettings() {
+            List<Setting<?>> settings = ICON_AVAILABILITY.getParentSettings();
+            settings.add(Settings.DEARROW_ICON);
+            return settings;
+        }
+    }
+
+    /**
      * Available if titles that are not DeArrow titles are replaced: in the navigations
      * with DeArrow titles, or everywhere if the original titles are restored.
      */
@@ -328,6 +349,16 @@ public final class DeArrowPatch {
             this.showForTitles = showForTitles;
             this.showForThumbnails = showForThumbnails;
         }
+
+        /**
+         * @param titles     If DeArrow titles are used.
+         * @param thumbnails If thumbnails are replaced.
+         * @return If the icon is shown for everything that is replaced, so the original
+         *         and the replacement can always be toggled.
+         */
+        boolean isShownForAll(boolean titles, boolean thumbnails) {
+            return (showForTitles || !titles) && (showForThumbnails || !thumbnails);
+        }
     }
 
     public enum ThumbnailStillTime {
@@ -375,11 +406,11 @@ public final class DeArrowPatch {
             Collections.synchronizedMap(Utils.createSizeRestrictedMap(1000));
 
     /**
-     * Added to the image model of the original thumbnail of a video whose DeArrow icon was tapped,
-     * so the image cache does not show the replaced thumbnail cached for the same URL.
+     * Added to the image model of the thumbnail of a video whose DeArrow icon was tapped,
+     * so the image cache does not show the thumbnail cached for the same URL before it was tapped.
      * The image URL hook removes it, so the thumbnail is fetched and cached on disk by its URL.
      */
-    private static final String ORIGINAL_THUMBNAIL_MARKER = "#morphe_original_thumbnail";
+    private static final String TOGGLED_THUMBNAIL_MARKER = "#morphe_toggled_thumbnail";
 
     /**
      * If non-zero, then the system time of when DeArrow API calls can resume.
@@ -782,11 +813,16 @@ public final class DeArrowPatch {
      * @param originalURL Image URL for all URL images loaded, including video thumbnails.
      */
     public static String overrideImageURL(String originalURL) {
-        if (originalURL.endsWith(ORIGINAL_THUMBNAIL_MARKER)) {
-            // The original thumbnail of a video whose DeArrow icon was tapped.
-            return originalURL.substring(0, originalURL.length() - ORIGINAL_THUMBNAIL_MARKER.length());
+        final boolean toggled = originalURL.endsWith(TOGGLED_THUMBNAIL_MARKER);
+        String url = toggled
+                ? originalURL.substring(0, originalURL.length() - TOGGLED_THUMBNAIL_MARKER.length())
+                : originalURL;
+        if (toggled != DeArrowTitleIcon.SHOW_ORIGINAL_FIRST) {
+            // The original thumbnail of a video whose DeArrow icon was tapped,
+            // or that is shown until the icon is tapped.
+            return url;
         }
-        return replaceImageURL(originalURL, thumbnailOptionForCurrentNavigation());
+        return replaceImageURL(url, thumbnailOptionForCurrentNavigation(), toggled);
     }
 
     /**
@@ -831,21 +867,21 @@ public final class DeArrowPatch {
     /**
      * Injection point. Called when an image is loaded, with its image model, such as the URL of the image.
      * <p>
-     * Images are cached by the image model, which is the URL before it's replaced. The original thumbnail of
-     * a video whose DeArrow icon was tapped is loaded with a marked URL instead, so it's not the replaced
-     * thumbnail cached for the URL, and the replaced thumbnail is shown again from the cache when tapped again.
+     * Images are cached by the image model, which is the URL before it's replaced. The thumbnail of a video
+     * whose DeArrow icon was tapped is loaded with a marked URL instead, so it's not the other thumbnail
+     * cached for the URL, and the other thumbnail is shown again from the cache when tapped again.
      */
     public static Object getImageModel(Object model) {
         try {
-            if (!DeArrowTitleIcon.isAnyOriginalBrandingSelected()) {
+            if (!DeArrowTitleIcon.isAnyBrandingToggled()) {
                 return model;
             }
             if (model instanceof String url) {
-                return isSelectedOriginalThumbnail(url) ? url + ORIGINAL_THUMBNAIL_MARKER : model;
+                return isToggledThumbnail(url) ? url + TOGGLED_THUMBNAIL_MARKER : model;
             }
             if (model instanceof Uri uri) {
                 String url = uri.toString();
-                return isSelectedOriginalThumbnail(url) ? Uri.parse(url + ORIGINAL_THUMBNAIL_MARKER) : model;
+                return isToggledThumbnail(url) ? Uri.parse(url + TOGGLED_THUMBNAIL_MARKER) : model;
             }
         } catch (Exception ex) {
             Logger.printException(() -> "getImageModel failure", ex);
@@ -855,15 +891,15 @@ public final class DeArrowPatch {
 
     /**
      * @return If the URL is of a thumbnail replaced for the current navigation,
-     *         of a video whose DeArrow icon was tapped to show the original thumbnail.
+     *         of a video whose DeArrow icon was tapped to show the other thumbnail.
      *         A thumbnail that is not replaced keeps its image model, so it's not loaded again.
      */
-    private static boolean isSelectedOriginalThumbnail(String url) {
-        if (url.endsWith(ORIGINAL_THUMBNAIL_MARKER)) {
+    private static boolean isToggledThumbnail(String url) {
+        if (url.endsWith(TOGGLED_THUMBNAIL_MARKER)) {
             return false;
         }
         DecodedThumbnailURL decodedURL = DecodedThumbnailURL.decodeImageURL(url);
-        return decodedURL != null && DeArrowTitleIcon.isOriginalBrandingSelected(decodedURL.videoId)
+        return decodedURL != null && DeArrowTitleIcon.isBrandingToggled(decodedURL.videoId)
                 && replacesThumbnailForCurrentNavigation(decodedURL.videoId);
     }
 
@@ -879,10 +915,14 @@ public final class DeArrowPatch {
         if (!isPatchIncluded()) {
             return originalURL;
         }
-        return replaceImageURL(originalURL, Settings.DEARROW_THUMBNAIL_SEARCH.get());
+        return replaceImageURL(originalURL, Settings.DEARROW_THUMBNAIL_SEARCH.get(), false);
     }
 
-    private static String replaceImageURL(String originalURL, ThumbnailOption option) {
+    /**
+     * @param toggled If the image model is marked to load the replaced thumbnail. It's then also replaced if the
+     *                DeArrow icon was tapped again meanwhile, as the image is cached for the marked image model.
+     */
+    private static String replaceImageURL(String originalURL, ThumbnailOption option, boolean toggled) {
         try {
             if (option == ThumbnailOption.ORIGINAL) {
                 return originalURL;
@@ -892,8 +932,8 @@ public final class DeArrowPatch {
             if (decodedURL == null) {
                 return originalURL; // Not a thumbnail.
             }
-            if (DeArrowTitleIcon.isOriginalBrandingSelected(decodedURL.videoId)) {
-                return originalURL; // The DeArrow icon of the video was tapped to show the original thumbnail.
+            if (!toggled && DeArrowTitleIcon.isOriginalBrandingSelected(decodedURL.videoId)) {
+                return originalURL; // The original thumbnail of the video is shown.
             }
 
             Logger.printDebug(() -> "Original URL: " + decodedURL.sanitizedURL);

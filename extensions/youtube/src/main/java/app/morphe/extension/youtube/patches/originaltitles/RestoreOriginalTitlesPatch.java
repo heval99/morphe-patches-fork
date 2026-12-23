@@ -321,7 +321,7 @@ public final class RestoreOriginalTitlesPatch {
          */
         final boolean isDeArrowTitle;
         /**
-         * If the icon was tapped to show the original title and thumbnail.
+         * If the original title and thumbnail are shown.
          */
         final boolean showsOriginal;
 
@@ -769,7 +769,20 @@ public final class RestoreOriginalTitlesPatch {
         }
 
         String replacement = OriginalTitleRequest.getIfAvailable(videoId, title);
-        return replacement == null ? title : replacement;
+        return replacement == null ? title : titleWithoutIcon(videoId, replacement);
+    }
+
+    /**
+     * For a title shown where the DeArrow icon cannot be shown, such as the media notification.
+     *
+     * @return The original title if it's shown until the DeArrow icon is tapped, or the same title.
+     */
+    private static String titleWithoutIcon(String videoId, String title) {
+        if (!DeArrowTitleIcon.SHOW_ORIGINAL_FIRST || !DeArrowTitleIcon.isShown(title)) {
+            return title;
+        }
+        String originalTitle = selectedOriginalTitle(videoId);
+        return originalTitle == null ? title : originalTitle;
     }
 
     /**
@@ -1097,7 +1110,8 @@ public final class RestoreOriginalTitlesPatch {
      * Same as {@link #spannedText(CharSequence, CharSequence, LithoRelayoutPatch.RelayoutSpan)}
      * without a relayout span, and shows the DeArrow icon before the title if the title is a DeArrow title,
      * or if the thumbnail of the video is replaced with its DeArrow thumbnail.
-     * The original title is shown instead of a DeArrow title if the DeArrow icon of the video was tapped.
+     * The original title is shown instead of a DeArrow title if the original is selected with the DeArrow icon,
+     * or if it's shown first.
      *
      * @param videoId The video of the title, or null to show the icon only before a DeArrow title.
      */
@@ -1173,8 +1187,8 @@ public final class RestoreOriginalTitlesPatch {
     }
 
     /**
-     * @return The original title shown instead of the DeArrow title of the video after its DeArrow icon was tapped,
-     *         or null if the DeArrow title is shown.
+     * @return The original title shown instead of the DeArrow title of the video, or null if the DeArrow title
+     *         is shown, such as if the original title failed to fetch.
      */
     @Nullable
     private static String selectedOriginalTitle(String videoId) {
@@ -1544,11 +1558,12 @@ public final class RestoreOriginalTitlesPatch {
             return metadata;
         }
 
-        if (!replacement.equals(LOADING_TITLE.toString())) {
-            Logger.printDebug(() -> "Restored media notification title: " + replacement);
+        String shownTitle = titleWithoutIcon(videoId, replacement);
+        if (!shownTitle.equals(LOADING_TITLE.toString())) {
+            Logger.printDebug(() -> "Restored media notification title: " + shownTitle);
         }
         MediaMetadata.Builder builder = new MediaMetadata.Builder(metadata)
-                .putString(MediaMetadata.METADATA_KEY_TITLE, replacement);
+                .putString(MediaMetadata.METADATA_KEY_TITLE, shownTitle);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
             // The images are not scaled again, as scaling some images fails, such as on YouTube 20.21.
             // The media session scales them when the metadata is set.

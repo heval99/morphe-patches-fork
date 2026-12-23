@@ -1220,6 +1220,8 @@ Each response then holds more data, so titles and thumbnails may load slower."</
     <string name="morphe_dearrow_icon_entry_titles">Crowdsourced titles</string>
     <string name="morphe_dearrow_icon_entry_thumbnails">Replaced thumbnails</string>
     <string name="morphe_dearrow_icon_entry_titles_and_thumbnails">Crowdsourced titles &amp; replaced thumbnails</string>
+    <string name="morphe_dearrow_original_first_title">Show original titles &amp; thumbnails first</string>
+    <string name="morphe_dearrow_original_first_summary">Tap the icon before a title to show the replaced title and thumbnail</string>
     <string name="morphe_dearrow_thumbnail_options_entry_1">Original thumbnails</string>
     <string name="morphe_dearrow_thumbnail_options_entry_2">DeArrow &amp; Original thumbnails</string>
     <string name="morphe_dearrow_thumbnail_options_entry_3">DeArrow &amp; Still captures</string>

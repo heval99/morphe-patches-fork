@@ -181,12 +181,12 @@ final class OriginalTitleRequest {
                         try {
                             DeArrowTitle deArrow = DeArrowBrandingRequest.fetchTitle(videoId);
                             String originalTitle = fetchedTitles.originalTitle();
-                            if (originalTitle == null && deArrow.needsOriginalTitle()) {
+                            if (originalTitle == null && needsOriginalTitle(deArrow)) {
                                 originalTitle = fetchOriginalTitle(videoId);
                             }
                             Titles titles = new Titles(videoId, deArrow.titleFor(videoId, originalTitle),
                                     fetchedTitles.originalTitle());
-                            FeedVideoCardsPatch.addVideoText(videoId, titles.deArrowTitle());
+                            addCardTitles(titles);
                             // Not replaced if the titles were fetched again meanwhile.
                             cache.replace(videoId, fetchedFuture, CompletableFuture.completedFuture(titles));
                         } catch (DeArrowBrandingRequest.DeArrowException ex) {
@@ -205,7 +205,7 @@ final class OriginalTitleRequest {
                     if (RestoreOriginalTitlesPatch.USE_DEARROW) {
                         try {
                             DeArrowTitle deArrow = DeArrowBrandingRequest.fetchTitle(videoId);
-                            if (deArrow.needsOriginalTitle()) {
+                            if (needsOriginalTitle(deArrow)) {
                                 originalTitle = fetchOriginalTitle(videoId);
                                 originalFetched = true;
                             }
@@ -231,13 +231,30 @@ final class OriginalTitleRequest {
                 }, Utils::runOnBackgroundThread);
                 // The cards of the video show the title that replaces its title,
                 // which the elements of the video do not include.
-                future.thenAccept(titles -> {
-                    FeedVideoCardsPatch.addVideoText(videoId, titles.deArrowTitle());
-                    FeedVideoCardsPatch.addVideoText(videoId, titles.originalTitle());
-                });
+                future.thenAccept(OriginalTitleRequest::addCardTitles);
                 cache.put(videoId, future);
             }
             return future;
+        }
+    }
+
+    /**
+     * @return If the original title is fetched with the DeArrow title, to choose the title
+     *         or to show the original title until the DeArrow icon is tapped.
+     */
+    private static boolean needsOriginalTitle(DeArrowTitle deArrow) {
+        return deArrow.needsOriginalTitle() || (DeArrowTitleIcon.SHOW_ORIGINAL_FIRST && deArrow.title() != null);
+    }
+
+    private static void addCardTitles(Titles titles) {
+        String videoId = titles.videoId();
+        FeedVideoCardsPatch.addVideoText(videoId, titles.deArrowTitle());
+        FeedVideoCardsPatch.addVideoText(videoId, titles.originalTitle());
+        if (DeArrowTitleIcon.SHOW_ORIGINAL_FIRST) {
+            OriginalVideo original = getOriginalIfFetched(videoId);
+            if (original != null) {
+                FeedVideoCardsPatch.addVideoText(videoId, original.title());
+            }
         }
     }
 
